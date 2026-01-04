@@ -31,29 +31,47 @@ func main() {
 	r := gin.Default()
 
 	// CORS configuration
+	allowedOrigins := []string{"http://localhost:5173", "http://localhost:3000"}
+	if os.Getenv("GO_ENV") == "production" {
+		allowedOrigins = []string{"https://zsai010.com", "https://www.zsai010.com"}
+	}
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000"},
+		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
 		AllowCredentials: true,
 	}))
 
-	// API routes
+	// API routes (public)
 	api := r.Group("/api")
 	{
 		api.GET("/articles", handlers.GetArticles)
 		api.GET("/articles/:slug", handlers.GetArticle)
 		api.GET("/settings", handlers.GetSettings)
 		api.GET("/version", handlers.GetVersion)
+		api.GET("/moments", handlers.GetMoments)
+		api.GET("/moments/:id", handlers.GetMoment)
 	}
 
-	// Admin API routes
-	admin := r.Group("/api/admin")
+	// Auth routes
+	auth := r.Group("/api/auth")
 	{
+		auth.POST("/login", handlers.Login)
+	}
+
+	// Admin API routes (protected)
+	admin := r.Group("/api/admin")
+	admin.Use(handlers.AuthMiddleware())
+	{
+		admin.GET("/me", handlers.GetCurrentUser)
+		admin.PUT("/password", handlers.ChangePassword)
 		admin.POST("/articles", handlers.CreateArticle)
 		admin.PUT("/articles/:slug", handlers.UpdateArticle)
 		admin.DELETE("/articles/:slug", handlers.DeleteArticle)
 		admin.PUT("/settings", handlers.UpdateSettings)
+		admin.POST("/moments", handlers.CreateMoment)
+		admin.PUT("/moments/:id", handlers.UpdateMoment)
+		admin.DELETE("/moments/:id", handlers.DeleteMoment)
 	}
 
 	// SEO routes

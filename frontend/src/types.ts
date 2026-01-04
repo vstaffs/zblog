@@ -11,3 +11,19 @@ export interface Article {
   created_at: string
 }
 
+export interface Moment {
+  id: number
+  content: string
+  user_id: number
+  username: string
+  created_at: string
+  updated_at?: string
+}
+
+export interface MomentListItem {
+  id: number
+  content: string
+  username: string
+  created_at: string
+}
+

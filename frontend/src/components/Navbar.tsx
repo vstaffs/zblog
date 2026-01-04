@@ -8,6 +8,7 @@ import { usePageContext } from 'vike-react/usePageContext'
 const navLinks = [
   { href: '/', label: '首页' },
   { href: '/articles', label: '文章' },
+  { href: '/moments', label: '轻读' },
   { href: '/about', label: '关于' },
 ]
 

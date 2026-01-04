@@ -60,6 +60,26 @@ func createTables() error {
 		value TEXT NOT NULL DEFAULT '',
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
+
+	CREATE TABLE IF NOT EXISTS users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		email TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS moments (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		content TEXT NOT NULL,
+		user_id INTEGER NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (user_id) REFERENCES users(id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_moments_created_at ON moments(created_at);
+	CREATE INDEX IF NOT EXISTS idx_moments_user_id ON moments(user_id);
 	`
 	_, err := DB.Exec(query)
 	if err != nil {
@@ -67,7 +87,39 @@ func createTables() error {
 	}
 
 	// Initialize default settings if not exist
-	return initDefaultSettings()
+	if err := initDefaultSettings(); err != nil {
+		return err
+	}
+
+	// Create default admin user if not exists
+	return initDefaultAdmin()
+}
+
+func initDefaultAdmin() error {
+	var count int
+	err := DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if err != nil {
+		return err
+	}
+
+	if count > 0 {
+		return nil
+	}
+
+	// Default admin password: admin123 (should be changed after first login)
+	// bcrypt hash of "admin123"
+	defaultHash := "$2a$10$Jsc.0JKE00ce1fWVh0SX/OXD53E4FoPgBZLMQJ9DCg7JEslqawj5a"
+
+	_, err = DB.Exec(`
+		INSERT INTO users (username, password_hash, email) VALUES (?, ?, ?)
+	`, "admin", defaultHash, "admin@example.com")
+
+	if err != nil {
+		return err
+	}
+
+	log.Println("Created default admin user (username: admin, password: admin123)")
+	return nil
 }
 
 func initDefaultSettings() error {
@@ -344,4 +396,117 @@ func UpdateSettings(settings map[string]string) error {
 	}
 
 	return tx.Commit()
+}
+
+// GetUserByUsername retrieves a user by username
+func GetUserByUsername(username string) (*models.User, error) {
+	var user models.User
+	err := DB.QueryRow(`
+		SELECT id, username, password_hash, email, created_at, updated_at
+		FROM users WHERE username = ?
+	`, username).Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Email, &user.CreatedAt, &user.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// GetUserByID retrieves a user by ID
+func GetUserByID(id int64) (*models.User, error) {
+	var user models.User
+	err := DB.QueryRow(`
+		SELECT id, username, password_hash, email, created_at, updated_at
+		FROM users WHERE id = ?
+	`, id).Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Email, &user.CreatedAt, &user.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// UpdateUserPassword updates a user's password
+func UpdateUserPassword(id int64, passwordHash string) error {
+	_, err := DB.Exec(`
+		UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+	`, passwordHash, id)
+	return err
+}
+
+// Moment operations
+
+// GetAllMoments retrieves all moments with username
+func GetAllMoments() ([]models.MomentListItem, error) {
+	rows, err := DB.Query(`
+		SELECT m.id, m.content, u.username, m.created_at
+		FROM moments m
+		JOIN users u ON m.user_id = u.id
+		ORDER BY m.created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var moments []models.MomentListItem
+	for rows.Next() {
+		var m models.MomentListItem
+		err := rows.Scan(&m.ID, &m.Content, &m.Username, &m.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+		moments = append(moments, m)
+	}
+
+	return moments, nil
+}
+
+// GetMomentByID retrieves a single moment by ID
+func GetMomentByID(id int64) (*models.Moment, error) {
+	var m models.Moment
+	err := DB.QueryRow(`
+		SELECT m.id, m.content, m.user_id, u.username, m.created_at, m.updated_at
+		FROM moments m
+		JOIN users u ON m.user_id = u.id
+		WHERE m.id = ?
+	`, id).Scan(&m.ID, &m.Content, &m.UserID, &m.Username, &m.CreatedAt, &m.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// CreateMoment creates a new moment
+func CreateMoment(moment *models.Moment) error {
+	result, err := DB.Exec(`
+		INSERT INTO moments (content, user_id) VALUES (?, ?)
+	`, moment.Content, moment.UserID)
+	if err != nil {
+		return err
+	}
+	id, _ := result.LastInsertId()
+	moment.ID = id
+	moment.CreatedAt = time.Now()
+	moment.UpdatedAt = time.Now()
+	return nil
+}
+
+// UpdateMoment updates an existing moment
+func UpdateMoment(id int64, content string) error {
+	_, err := DB.Exec(`
+		UPDATE moments SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+	`, content, id)
+	return err
+}
+
+// DeleteMoment deletes a moment by ID
+func DeleteMoment(id int64) error {
+	result, err := DB.Exec("DELETE FROM moments WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }

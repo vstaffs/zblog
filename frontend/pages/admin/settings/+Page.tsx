@@ -1,13 +1,23 @@
 import { useState, useEffect } from 'react'
-import { fetchSettings, updateSettings, type SiteConfig } from '@/lib/api'
+import { fetchSettings, updateSettings, changePassword, type SiteConfig } from '@/lib/api'
 import { AdminLayout } from '@/components/admin/AdminLayout'
+import { Eye, EyeOff, Lock, AlertCircle, CheckCircle } from 'lucide-react'
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<SiteConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [activeTab, setActiveTab] = useState<'site' | 'about' | 'contact'>('site')
+  const [activeTab, setActiveTab] = useState<'site' | 'about' | 'contact' | 'security'>('site')
+  
+  // Password change state
+  const [oldPassword, setOldPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showOldPassword, setShowOldPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [passwordMessage, setPasswordMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     loadSettings()
@@ -42,10 +52,38 @@ export default function SettingsPage() {
     setSettings({ ...settings, [field]: value })
   }
 
+  async function handleChangePassword() {
+    if (newPassword !== confirmPassword) {
+      setPasswordMessage({ type: 'error', text: '两次输入的密码不一致' })
+      return
+    }
+    if (newPassword.length < 6) {
+      setPasswordMessage({ type: 'error', text: '新密码至少需要6个字符' })
+      return
+    }
+
+    setChangingPassword(true)
+    setPasswordMessage(null)
+
+    try {
+      await changePassword(oldPassword, newPassword)
+      setPasswordMessage({ type: 'success', text: '密码已成功修改' })
+      setOldPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setTimeout(() => setPasswordMessage(null), 5000)
+    } catch (error) {
+      setPasswordMessage({ type: 'error', text: (error as Error).message })
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+
   const tabs = [
     { id: 'site' as const, label: '站点信息', icon: '🌐' },
     { id: 'about' as const, label: '关于我', icon: '👤' },
     { id: 'contact' as const, label: '联系方式', icon: '📧' },
+    { id: 'security' as const, label: '账户安全', icon: '🔐' },
   ]
 
   return (
@@ -286,6 +324,117 @@ export default function SettingsPage() {
                         className="w-full px-4 py-3 bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                         placeholder="https://linkedin.com/in/username"
                       />
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'security' && (
+                  <div className="space-y-6">
+                    <div>
+                      <h3 className="text-lg font-medium text-[var(--color-text-primary)] mb-4 flex items-center gap-2">
+                        <Lock className="w-5 h-5" />
+                        修改密码
+                      </h3>
+                      
+                      {passwordMessage && (
+                        <div
+                          className={`mb-6 p-4 rounded-lg flex items-center gap-2 ${
+                            passwordMessage.type === 'success'
+                              ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
+                              : 'bg-red-500/10 text-red-500 border border-red-500/20'
+                          }`}
+                        >
+                          {passwordMessage.type === 'success' ? (
+                            <CheckCircle className="w-5 h-5 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-5 h-5 shrink-0" />
+                          )}
+                          {passwordMessage.text}
+                        </div>
+                      )}
+
+                      <div className="space-y-4 max-w-md">
+                        <div>
+                          <label className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2">
+                            当前密码
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showOldPassword ? 'text' : 'password'}
+                              value={oldPassword}
+                              onChange={(e) => setOldPassword(e.target.value)}
+                              className="w-full px-4 py-3 pr-12 bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
+                              placeholder="请输入当前密码"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowOldPassword(!showOldPassword)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+                            >
+                              {showOldPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2">
+                            新密码
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showNewPassword ? 'text' : 'password'}
+                              value={newPassword}
+                              onChange={(e) => setNewPassword(e.target.value)}
+                              className="w-full px-4 py-3 pr-12 bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
+                              placeholder="至少6个字符"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowNewPassword(!showNewPassword)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+                            >
+                              {showNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2">
+                            确认新密码
+                          </label>
+                          <input
+                            type="password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            className="w-full px-4 py-3 bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
+                            placeholder="再次输入新密码"
+                          />
+                        </div>
+
+                        <button
+                          onClick={handleChangePassword}
+                          disabled={changingPassword || !oldPassword || !newPassword || !confirmPassword}
+                          className="w-full px-6 py-3 bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-white rounded-lg font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          {changingPassword ? (
+                            <>
+                              <div className="w-4 h-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                              修改中...
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="w-4 h-4" />
+                              修改密码
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-6 border-t border-[var(--color-border)]">
+                      <p className="text-sm text-[var(--color-text-muted)]">
+                        💡 提示：修改密码后，需要重新登录。
+                      </p>
                     </div>
                   </div>
                 )}

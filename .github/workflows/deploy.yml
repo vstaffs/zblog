@@ -1,0 +1,135 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  GO_VERSION: '1.21'
+  NODE_VERSION: '20'
+
+jobs:
+  build-and-deploy:
+    runs-on: [self-hosted, macOS]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Build frontend (Vike SSR)
+        working-directory: frontend
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Build backend
+        working-directory: backend
+        run: |
+          go mod download
+          CGO_ENABLED=1 go build -ldflags="-s -w" -o blog-server .
+
+      - name: Stop existing service
+        run: |
+          pkill -f "blog-server" || true
+          sleep 2
+
+      - name: Deploy application
+        run: |
+          # 部署目录
+          DEPLOY_DIR="/opt/zsai010"
+          
+          # 创建部署目录
+          sudo mkdir -p $DEPLOY_DIR
+          sudo chown -R $USER:staff $DEPLOY_DIR
+          
+          # 复制后端
+          cp backend/blog-server $DEPLOY_DIR/
+          cp -r backend/blog.db $DEPLOY_DIR/ 2>/dev/null || true
+          
+          # 复制前端静态文件
+          rm -rf $DEPLOY_DIR/dist
+          cp -r frontend/dist $DEPLOY_DIR/
+
+      - name: Create systemd-like launchd plist (macOS)
+        run: |
+          cat > ~/Library/LaunchAgents/com.zsai010.blog.plist << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>Label</key>
+              <string>com.zsai010.blog</string>
+              <key>ProgramArguments</key>
+              <array>
+                  <string>/opt/zsai010/blog-server</string>
+              </array>
+              <key>WorkingDirectory</key>
+              <string>/opt/zsai010</string>
+              <key>EnvironmentVariables</key>
+              <dict>
+                  <key>GO_ENV</key>
+                  <string>production</string>
+                  <key>PORT</key>
+                  <string>8080</string>
+                  <key>DB_PATH</key>
+                  <string>/opt/zsai010/blog.db</string>
+                  <key>DIST_DIR</key>
+                  <string>/opt/zsai010/dist/client</string>
+              </dict>
+              <key>RunAtLoad</key>
+              <true/>
+              <key>KeepAlive</key>
+              <true/>
+              <key>StandardOutPath</key>
+              <string>/opt/zsai010/logs/stdout.log</string>
+              <key>StandardErrorPath</key>
+              <string>/opt/zsai010/logs/stderr.log</string>
+          </dict>
+          </plist>
+          EOF
+          
+          mkdir -p /opt/zsai010/logs
+
+      - name: Start service
+        run: |
+          launchctl unload ~/Library/LaunchAgents/com.zsai010.blog.plist 2>/dev/null || true
+          launchctl load ~/Library/LaunchAgents/com.zsai010.blog.plist
+          sleep 3
+
+      - name: Health check
+        run: |
+          for i in {1..10}; do
+            if curl -s http://localhost:8080/health | grep -q "ok"; then
+              echo "✅ Service is healthy!"
+              exit 0
+            fi
+            echo "Waiting for service to start... ($i/10)"
+            sleep 2
+          done
+          echo "❌ Health check failed"
+          exit 1
+
+      - name: Cleanup old artifacts
+        run: |
+          # 保留最近5次部署的日志
+          cd /opt/zsai010/logs 2>/dev/null && ls -t *.log 2>/dev/null | tail -n +6 | xargs rm -f || true
+
