@@ -9,7 +9,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     vike({
-      prerender: true,  // Enable prerendering for static HTML
+      prerender: false,  // 禁用预渲染，数据从远程 API 动态获取
     }),
   ],
   resolve: {

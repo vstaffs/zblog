@@ -4,7 +4,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"blog-backend/database"
 	"blog-backend/handlers"
@@ -83,7 +82,7 @@ func main() {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
-	// In production, serve prerendered static files from Vike
+	// In production, serve static files from Vike build (SPA mode)
 	isProd := os.Getenv("GO_ENV") == "production"
 	if isProd {
 		distDir := os.Getenv("DIST_DIR")
@@ -93,34 +92,14 @@ func main() {
 		absDistDir, _ := filepath.Abs(distDir)
 		log.Printf("Serving static files from: %s", absDistDir)
 
-		// Serve static assets
+		// Serve static assets (JS, CSS, images with hash)
 		r.Static("/assets", filepath.Join(absDistDir, "assets"))
 
-		// Serve prerendered HTML pages
+		// Serve favicon and other static files
+		r.StaticFile("/vite.svg", filepath.Join(absDistDir, "vite.svg"))
+
+		// SPA fallback: serve index.html for all other routes
 		r.NoRoute(func(c *gin.Context) {
-			path := c.Request.URL.Path
-
-			// Try to find the corresponding HTML file
-			var htmlPath string
-			if path == "/" {
-				htmlPath = filepath.Join(absDistDir, "index.html")
-			} else {
-				// Remove trailing slash
-				path = strings.TrimSuffix(path, "/")
-				// Try path/index.html first
-				htmlPath = filepath.Join(absDistDir, path, "index.html")
-				if _, err := os.Stat(htmlPath); os.IsNotExist(err) {
-					// Try path.html
-					htmlPath = filepath.Join(absDistDir, path+".html")
-				}
-			}
-
-			if _, err := os.Stat(htmlPath); err == nil {
-				c.File(htmlPath)
-				return
-			}
-
-			// Fallback to index.html for SPA routing
 			c.File(filepath.Join(absDistDir, "index.html"))
 		})
 	}

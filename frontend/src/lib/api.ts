@@ -1,8 +1,10 @@
 import type { Article, Moment, MomentListItem } from '@/types'
 
+// 客户端使用相对路径，通过 nginx 代理到后端
+// SSR 模式下使用环境变量或默认本地地址
 const API_BASE = import.meta.env.SSR 
   ? (process.env.API_URL || 'http://localhost:8080')
-  : ''
+  : ''  // 客户端使用相对路径，自动走 nginx 代理
 
 // Auth Token Management
 const TOKEN_KEY = 'blog_auth_token'
