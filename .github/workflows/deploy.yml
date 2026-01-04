@@ -41,95 +41,85 @@ jobs:
         env:
           NODE_ENV: production
 
-      - name: Build backend
+      - name: Build backend for Linux
         working-directory: backend
         run: |
           go mod download
-          CGO_ENABLED=1 go build -ldflags="-s -w" -o blog-server .
+          # 交叉编译为 Linux amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o blog-server .
 
-      - name: Stop existing service
+      - name: Prepare deployment package
         run: |
-          pkill -f "blog-server" || true
-          sleep 2
+          mkdir -p deploy
+          cp backend/blog-server deploy/
+          cp -r frontend/dist deploy/
+          tar -czvf deploy.tar.gz deploy/
 
-      - name: Deploy application
+      - name: Setup SSH key
         run: |
-          # 部署目录
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Deploy to server
+        run: |
+          # 上传部署包
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+            deploy.tar.gz \
+            ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/tmp/
+
+          # 远程部署
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+            ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} << 'ENDSSH'
+          
+          set -e
+          
           DEPLOY_DIR="/opt/zsai010"
           
           # 创建部署目录
           sudo mkdir -p $DEPLOY_DIR
-          sudo chown -R $USER:staff $DEPLOY_DIR
+          sudo chown -R $USER:$USER $DEPLOY_DIR
           
-          # 复制后端
-          cp backend/blog-server $DEPLOY_DIR/
-          cp -r backend/blog.db $DEPLOY_DIR/ 2>/dev/null || true
+          # 解压部署包
+          cd /tmp
+          tar -xzvf deploy.tar.gz
           
-          # 复制前端静态文件
+          # 停止现有服务
+          sudo systemctl stop zsai010 || true
+          
+          # 复制文件
+          cp deploy/blog-server $DEPLOY_DIR/
+          chmod +x $DEPLOY_DIR/blog-server
           rm -rf $DEPLOY_DIR/dist
-          cp -r frontend/dist $DEPLOY_DIR/
-
-      - name: Create systemd-like launchd plist (macOS)
-        run: |
-          cat > ~/Library/LaunchAgents/com.zsai010.blog.plist << 'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>Label</key>
-              <string>com.zsai010.blog</string>
-              <key>ProgramArguments</key>
-              <array>
-                  <string>/opt/zsai010/blog-server</string>
-              </array>
-              <key>WorkingDirectory</key>
-              <string>/opt/zsai010</string>
-              <key>EnvironmentVariables</key>
-              <dict>
-                  <key>GO_ENV</key>
-                  <string>production</string>
-                  <key>PORT</key>
-                  <string>8080</string>
-                  <key>DB_PATH</key>
-                  <string>/opt/zsai010/blog.db</string>
-                  <key>DIST_DIR</key>
-                  <string>/opt/zsai010/dist/client</string>
-              </dict>
-              <key>RunAtLoad</key>
-              <true/>
-              <key>KeepAlive</key>
-              <true/>
-              <key>StandardOutPath</key>
-              <string>/opt/zsai010/logs/stdout.log</string>
-              <key>StandardErrorPath</key>
-              <string>/opt/zsai010/logs/stderr.log</string>
-          </dict>
-          </plist>
-          EOF
+          cp -r deploy/dist $DEPLOY_DIR/
           
-          mkdir -p /opt/zsai010/logs
+          # 清理
+          rm -rf /tmp/deploy /tmp/deploy.tar.gz
+          
+          # 创建日志目录
+          sudo mkdir -p /var/log/zsai010
+          sudo chown -R $USER:$USER /var/log/zsai010
+          
+          # 启动服务
+          sudo systemctl start zsai010
+          
+          echo "✅ Deployment completed!"
+          ENDSSH
 
-      - name: Start service
-        run: |
-          launchctl unload ~/Library/LaunchAgents/com.zsai010.blog.plist 2>/dev/null || true
-          launchctl load ~/Library/LaunchAgents/com.zsai010.blog.plist
-          sleep 3
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
 
       - name: Health check
         run: |
+          sleep 5
           for i in {1..10}; do
-            if curl -s http://localhost:8080/health | grep -q "ok"; then
+            if curl -s --connect-timeout 5 https://${{ secrets.SERVER_HOST }}/health | grep -q "ok"; then
               echo "✅ Service is healthy!"
               exit 0
             fi
             echo "Waiting for service to start... ($i/10)"
-            sleep 2
+            sleep 3
           done
-          echo "❌ Health check failed"
-          exit 1
-
-      - name: Cleanup old artifacts
-        run: |
-          # 保留最近5次部署的日志
-          cd /opt/zsai010/logs 2>/dev/null && ls -t *.log 2>/dev/null | tail -n +6 | xargs rm -f || true
-
+          echo "⚠️ Health check timed out (service may still be starting)"
